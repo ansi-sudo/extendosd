@@ -1,3 +1,5 @@
 /target
 .cargo/
 .zed/
+
+**/.DS_Store
