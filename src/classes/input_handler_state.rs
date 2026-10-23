@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::io::{self, Write};
 use std::time::{Duration, Instant};
-use crate::classes::hardware_button::{Button, HidAction, VOLUME_UP, VOLUME_DOWN};
+use crate::classes::hardware_button::{Button, HidAction};
 use crate::classes::input_event::Event;
 
 const EV_KEY: u16 = 1;
@@ -47,23 +47,28 @@ impl Handler {
         if typ != EV_REL || code != REL_HWHEEL || value == 0 {
             return Ok(Vec::new());
         }
+
         let clockwise = value > 0;
         let steps = value.unsigned_abs();
+        let button = Button::from_steps(steps);
+        let action = button.hid_action_direction(clockwise != INVERT);
 
-        let bit = if clockwise != INVERT { VOLUME_UP } else { VOLUME_DOWN };
         for _ in 0..steps.min(MAX_TAPS_PER_EVENT) {
-            self.media.write_all(&[bit])?; // press
-            self.media.write_all(&[0])?; // release
+            self.send_hid(action, true)?;
+            self.send_hid(action, false)?;
         }
+
         Ok(vec![Event::DialTurn { clockwise, steps }])
     }
 
     /// Button event. value: 1 = pressed, 0 = released.
     pub fn on_buttons(&mut self, typ: u16, code: u16, value: i32, now: Instant) -> io::Result<Vec<Event>> {
         let mut events = Vec::new();
+
         if typ != EV_KEY {
             return Ok(events);
         }
+
         let Some(button) = Button::from_code(code) else { return Ok(events) };
         let known = self.pressed.iter().position(|p| p.button == button);
 
@@ -96,6 +101,7 @@ impl Handler {
     /// call whenver the clock may have advanced
     pub fn tick(&mut self, now: Instant) -> Vec<Event> {
         let mut events = Vec::new();
+
         for p in self.pressed.iter_mut() {
             if !p.long_sent {
                 if now >= p.since + LONG_PRESS {

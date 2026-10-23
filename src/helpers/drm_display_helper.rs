@@ -15,8 +15,10 @@ pub fn init_display(path: &str) -> Result<Card, Box<dyn std::error::Error>> {
         .filter_map(|h| card.get_connector(*h, true).ok())
         .find(|c| !c.modes().is_empty())
         .ok_or("no connector with modes")?;
+
     let mode = conn.modes()[0];
     let (w, h) = mode.size();
+
     println!("extendosd: {} -> {}x{}", path, w, h);
 
     let crtc = conn
@@ -44,6 +46,7 @@ pub fn init_display(path: &str) -> Result<Card, Box<dyn std::error::Error>> {
     }
 
     let fb = card.add_framebuffer(&db, 24, 32)?;
+
     card.set_crtc(crtc, Some(fb), (0, 0), &[conn.handle()], Some(mode))?;
     println!("extendosd: modeset ok");
 
@@ -52,6 +55,7 @@ pub fn init_display(path: &str) -> Result<Card, Box<dyn std::error::Error>> {
 
 fn corner(x: usize, y: usize, w: usize, h: usize) -> (u8, u8, u8) {
     let s = 100;
+
     match (y < s, y >= h - s, x < s, x >= w - s) {
         (true, _, true, _) => (255, 255, 255),
         (true, _, _, true) => (255, 0, 0),

@@ -28,6 +28,8 @@ pub enum Button {
     Preset3,
     Preset4,
     DialPress,
+    DialSpin,
+    DialFastSpin,
     TopRight,
     UnderDial,
 }
@@ -46,6 +48,15 @@ impl Button {
         }
     }
 
+    /// Classify a rotary encoder step count into DialSpin (normal) or DialFastSpin (fast).
+    pub fn from_steps(steps: u32) -> Button {
+        if steps > 3 {
+            Button::DialFastSpin
+        } else {
+            Button::DialSpin
+        }
+    }
+
     /// What this button sends to the host
     pub fn hid_action(self) -> HidAction {
         match self {
@@ -56,6 +67,17 @@ impl Button {
             Button::DialPress => HidAction::Media(PLAY_PAUSE),
             Button::TopRight => HidAction::Media(STOP),
             Button::UnderDial => HidAction::Key { modifier: 0, usage: 0x0E }, // 'k'
+            Button::DialSpin | Button::DialFastSpin => HidAction::Media(VOLUME_UP),
+        }
+    }
+
+    /// What this button or dial action sends to the host with direction
+    pub fn hid_action_direction(self, clockwise: bool) -> HidAction {
+        let bit = if clockwise { VOLUME_UP } else { VOLUME_DOWN };
+
+        match self {
+            Button::DialSpin | Button::DialFastSpin => HidAction::Media(bit),
+            _ => self.hid_action(),
         }
     }
 }
