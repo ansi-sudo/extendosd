@@ -59,9 +59,8 @@ fn read_raw(mut dev: &File) -> io::Result<(u16, u16, i32)> {
     ))
 }
 
-/// Single-threaded loop: sleeps in poll() until an input event arrives or a
-/// hold timer is due. Every `Event` is passed to `on_event`.
-pub fn run_event_loop(mut on_event: impl FnMut(&Event)) -> Result<(), Box<dyn std::error::Error>> {
+/// Single-threaded loop: sleeps in poll() until an input event arrives
+pub fn run_event_loop(mut on_event: impl FnMut(&mut Handler, &Event)) -> Result<(), Box<dyn std::error::Error>> {
     let rotary_candidates = &["rotary", "rotary-encoder"];
     let (rotary_name, rotary_path) = find_device(rotary_candidates)
         .ok_or_else(|| format!("Rotary input device not found (tried {:?})", rotary_candidates))?;
@@ -111,7 +110,7 @@ pub fn run_event_loop(mut on_event: impl FnMut(&Event)) -> Result<(), Box<dyn st
         let mut events: Vec<Event> = Vec::new();
 
         if (fds[0].revents & libc::POLLIN) != 0 {
-            match read_raw(&rotary_dev).and_then(|(t, c, v)| handler.on_rotary(t, c, v)) {
+            match read_raw(&rotary_dev).and_then(|(t, c, v)| handler.on_rotary(t, c, v, now)) {
                 Ok(mut e) => events.append(&mut e),
                 Err(err) => eprintln!("input: rotary error: {err}"),
             }
@@ -125,7 +124,7 @@ pub fn run_event_loop(mut on_event: impl FnMut(&Event)) -> Result<(), Box<dyn st
         events.extend(handler.tick(now));
 
         for event in &events {
-            on_event(event);
+            on_event(&mut handler, event);
         }
     }
 }

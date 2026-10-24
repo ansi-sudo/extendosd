@@ -10,8 +10,12 @@ const REL_HWHEEL: u16 = 6;
 
 const LONG_PRESS: Duration = Duration::from_millis(500);
 const REPEAT_EVERY: Duration = Duration::from_millis(100);
-const INVERT: bool = false;
-const MAX_TAPS_PER_EVENT: u32 = 5;
+
+// Fast-spin detection (UNVERIFIED thresholds, tune with the dial on the device):
+// a spin is "fast" if one event carries >= FAST_SPIN_STEPS detents, or the gap
+// since the previous dial event is under FAST_SPIN_GAP.
+const FAST_SPIN_STEPS: u32 = 2;
+const FAST_SPIN_GAP: Duration = Duration::from_millis(60);
 
 pub struct Pressed {
     pub button: Button,
@@ -24,11 +28,18 @@ pub struct Handler {
     media: File,    // /dev/hidg0
     keyboard: File, // /dev/hidg1
     pressed: Vec<Pressed>,
+    last_spin: Option<Instant>,
 }
 
 impl Handler {
     pub fn new(media: File, keyboard: File) -> Handler {
-        Handler { media, keyboard, pressed: Vec::new() }
+        Handler { media, keyboard, pressed: Vec::new(), last_spin: None }
+    }
+
+    /// Press and release a HID key/media bit on the host once.
+    pub fn tap(&mut self, action: HidAction) -> io::Result<()> {
+        self.send_hid(action, true)?;
+        self.send_hid(action, false)
     }
 
     /// Send a press (down = true) or release (down = false) to the host.
@@ -42,23 +53,24 @@ impl Handler {
         }
     }
 
-    /// Dial event. `value` is +1 / -1 per click.
-    pub fn on_rotary(&mut self, typ: u16, code: u16, value: i32) -> io::Result<Vec<Event>> {
+    /// Dial event. `value` is +1 / -1 per click. Emits DialSpin or DialFastSpin;
+    /// what they do is decided by the bindings, not here.
+    pub fn on_rotary(&mut self, typ: u16, code: u16, value: i32, now: Instant) -> io::Result<Vec<Event>> {
         if typ != EV_REL || code != REL_HWHEEL || value == 0 {
             return Ok(Vec::new());
         }
 
         let clockwise = value > 0;
         let steps = value.unsigned_abs();
-        let button = Button::from_steps(steps);
-        let action = button.hid_action_direction(clockwise != INVERT);
+        let quick = self.last_spin.is_some_and(|t| now.duration_since(t) < FAST_SPIN_GAP);
 
-        for _ in 0..steps.min(MAX_TAPS_PER_EVENT) {
-            self.send_hid(action, true)?;
-            self.send_hid(action, false)?;
-        }
+        self.last_spin = Some(now);
 
-        Ok(vec![Event::DialTurn { clockwise, steps }])
+        Ok(vec![if steps >= FAST_SPIN_STEPS || quick {
+            Event::DialFastSpin { clockwise, steps }
+        } else {
+            Event::DialSpin { clockwise, steps }
+        }])
     }
 
     /// Button event. value: 1 = pressed, 0 = released.
@@ -82,7 +94,6 @@ impl Handler {
                     next_repeat: now + LONG_PRESS + REPEAT_EVERY,
                 });
                 events.push(Event::ButtonDown(button));
-                self.send_hid(button.hid_action(), true)?;
             }
             // Released
             (0, Some(i)) => {
@@ -91,7 +102,6 @@ impl Handler {
                 if !p.long_sent {
                     events.push(Event::Click(button));
                 }
-                self.send_hid(button.hid_action(), false)?;
             }
             _ => {}
         }
