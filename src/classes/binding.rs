@@ -1,118 +1,104 @@
 use std::collections::HashMap;
 
+use crate::classes::action::{ButtonAction, DialAction, HidDial, HidTap};
 use crate::classes::hardware_button::{Button, HidAction};
-use crate::classes::hardware_button::{MUTE, NEXT, PLAY_PAUSE, PREVIOUS, STOP, VOLUME_DOWN, VOLUME_UP};
+use crate::classes::hardware_button::{MUTE, NEXT, PLAY_PAUSE, PREVIOUS, STOP};
 use crate::classes::input_event::Event;
 use crate::classes::input_handler_state::Handler;
+use crate::classes::trigger::{ButtonTrigger, DialTrigger};
 
 const INVERT_DIAL: bool = false;
-const MAX_SPIN_TAPS: u32 = 5;
-const FAST_SPIN_TAPS: u32 = 8;
-
-/// *When* a binding fires for a button.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Trigger {
-    Down,
-    Up,
-    Click,
-    LongPress,
-    Held,
-    Clockwise,
-    CounterClockwise,
-}
-
-pub type Action = Box<dyn FnMut(&mut Handler, &Event)>;
-
-/// Wrap a closure as an Action.
-pub fn call(f: impl FnMut(&mut Handler, &Event) + 'static) -> Action {
-    Box::new(f)
-}
-
-pub fn hid(action: HidAction) -> Action {
-    hid_repeat(action, |_| 1)
-}
-
-pub fn hid_repeat(action: HidAction, taps: impl Fn(&Event) -> u32 + 'static) -> Action {
-    Box::new(move |h, e| {
-        for _ in 0..taps(e) {
-            if let Err(err) = h.tap(action) {
-                eprintln!("input: hid error: {err}");
-                break;
-            }
-        }
-    })
-}
 
 pub struct Bindings {
-    map: HashMap<(Button, Trigger), Action>,
+    buttons: HashMap<(Button, ButtonTrigger), Box<dyn ButtonAction>>,
+    dials: HashMap<DialTrigger, Box<dyn DialAction>>,
 }
 
 impl Bindings {
     pub fn empty() -> Self {
-        Self { map: HashMap::new() }
+        Self { buttons: HashMap::new(), dials: HashMap::new() }
     }
 
-    /// Bind (or replace) the action for a button + trigger.
-    pub fn bind(&mut self, button: Button, trigger: Trigger, action: Action) -> &mut Self {
-        self.map.insert((button, trigger), action);
+    pub fn bind_button(
+        &mut self,
+        button: Button,
+        trigger: ButtonTrigger,
+        action: impl ButtonAction + 'static,
+    ) -> &mut Self {
+        self.buttons.insert((button, trigger), Box::new(action));
+        self
+    }
+
+    pub fn bind_dial(&mut self, trigger: DialTrigger, action: impl DialAction + 'static) -> &mut Self {
+        self.dials.insert(trigger, Box::new(action));
         self
     }
 
     #[allow(dead_code)]
-    pub fn unbind(&mut self, button: Button, trigger: Trigger) -> &mut Self {
-        self.map.remove(&(button, trigger));
+    pub fn unbind_button(&mut self, button: Button, trigger: ButtonTrigger) -> &mut Self {
+        self.buttons.remove(&(button, trigger));
+        self
+    }
+
+    #[allow(dead_code)]
+    pub fn unbind_dial(&mut self, trigger: DialTrigger) -> &mut Self {
+        self.dials.remove(&trigger);
         self
     }
 
     pub fn dispatch(&mut self, handler: &mut Handler, event: &Event) -> bool {
-        match self.map.get_mut(&event.key()) {
-            Some(action) => {
-                action(handler, event);
-                true
-            }
-            None => false,
+        if let Some(input) = event.button_input() {
+            return match self.buttons.get_mut(&(input.button, input.trigger)) {
+                Some(action) => {
+                    action.run(handler, &input);
+                    true
+                }
+                None => false,
+            };
         }
+
+        if let Some(input) = event.dial_input() {
+            return match self.dials.get_mut(&input.trigger) {
+                Some(action) => {
+                    action.run(handler, &input);
+                    true
+                }
+                None => false,
+            };
+        }
+
+        false
     }
 
+    /// Media keys fire as a tap on release (Click), so a hold can do something else.
     #[allow(dead_code)]
     pub fn with_defaults() -> Self {
         let mut b = Self::empty();
+        let media = |bit| HidTap(HidAction::Media(bit));
 
-        b.bind(Button::Preset1, Trigger::Click, hid(HidAction::Media(PREVIOUS)));
-        b.bind(Button::Preset2, Trigger::Click, hid(HidAction::Media(PLAY_PAUSE)));
-        b.bind(Button::Preset3, Trigger::Click, hid(HidAction::Media(NEXT)));
-        b.bind(Button::Preset4, Trigger::Click, hid(HidAction::Media(MUTE)));
-        b.bind(Button::DialPress, Trigger::Click, hid(HidAction::Media(PLAY_PAUSE)));
-        b.bind(Button::TopRight, Trigger::Click, hid(HidAction::Media(STOP)));
-        b.bind(Button::UnderDial, Trigger::Click, hid(HidAction::Key { modifier: 0, usage: 0x0E })); // 'k'
+        b.bind_button(Button::Preset1, ButtonTrigger::Click, media(PREVIOUS));
+        b.bind_button(Button::Preset2, ButtonTrigger::Click, media(PLAY_PAUSE));
+        b.bind_button(Button::Preset3, ButtonTrigger::Click, media(NEXT));
+        b.bind_button(Button::Preset4, ButtonTrigger::Click, media(MUTE));
+        b.bind_button(Button::DialPress, ButtonTrigger::Click, media(PLAY_PAUSE));
+        b.bind_button(Button::TopRight, ButtonTrigger::Click, media(STOP));
+        b.bind_button(Button::UnderDial, ButtonTrigger::Click, HidTap(HidAction::Key { modifier: 0, usage: 0x0E })); // 'k'
 
-        let (cw, ccw) = if INVERT_DIAL { (VOLUME_DOWN, VOLUME_UP) } else { (VOLUME_UP, VOLUME_DOWN) };
+        let volume = if INVERT_DIAL { HidDial::volume().inverted() } else { HidDial::volume() };
 
-        b.bind(Button::DialSpin, Trigger::Clockwise,
-            hid_repeat(HidAction::Media(cw), |e| spin_steps(e).min(MAX_SPIN_TAPS)));
-        b.bind(Button::DialSpin, Trigger::CounterClockwise,
-            hid_repeat(HidAction::Media(ccw), |e| spin_steps(e).min(MAX_SPIN_TAPS)));
-        b.bind(Button::DialFastSpin, Trigger::Clockwise,
-            hid_repeat(HidAction::Media(cw), |_| FAST_SPIN_TAPS));
-        b.bind(Button::DialFastSpin, Trigger::CounterClockwise,
-            hid_repeat(HidAction::Media(ccw), |_| FAST_SPIN_TAPS));
+        b.bind_dial(DialTrigger::Spin, volume);
+        b.bind_dial(DialTrigger::FastSpin, volume);
 
         b
-    }
-}
-
-fn spin_steps(e: &Event) -> u32 {
-    match *e {
-        Event::DialSpin { steps, .. } | Event::DialFastSpin { steps, .. } => steps,
-        _ => 1,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::classes::action::{button_fn, dial_fn};
     use std::cell::RefCell;
-    use std::fs::OpenOptions;
+    use std::fs::{File, OpenOptions};
     use std::rc::Rc;
     use std::time::{Duration, Instant};
 
@@ -121,9 +107,12 @@ mod tests {
     const EV_REL: u16 = 2;
     const REL_HWHEEL: u16 = 6;
 
+    fn file(path: &str) -> File {
+        OpenOptions::new().write(true).create(true).truncate(true).open(path).unwrap()
+    }
+
     fn handler() -> Handler {
-        let f = || OpenOptions::new().write(true).open("/dev/null").unwrap();
-        Handler::new(f(), f())
+        Handler::new(file("/dev/null"), file("/dev/null"))
     }
 
     fn run(h: &mut Handler, b: &mut Bindings, evs: Vec<Event>) {
@@ -148,11 +137,11 @@ mod tests {
         let mut b = Bindings::empty();
         let l = log.clone();
 
-        b.bind(Button::Preset1, Trigger::Click, call(move |_, _| l.borrow_mut().push("click")));
+        b.bind_button(Button::Preset1, ButtonTrigger::Click, button_fn(move |_, _| l.borrow_mut().push("click")));
 
         let l = log.clone();
 
-        b.bind(Button::Preset1, Trigger::LongPress, call(move |_, _| l.borrow_mut().push("long")));
+        b.bind_button(Button::Preset1, ButtonTrigger::LongPress, button_fn(move |_, _| l.borrow_mut().push("long")));
 
         let mut h = handler();
         let t0 = Instant::now();
@@ -184,10 +173,43 @@ mod tests {
         assert_eq!(fast, vec![Event::DialFastSpin { clockwise: true, steps: 1 }]);
         assert_eq!(batch, vec![Event::DialFastSpin { clockwise: true, steps: 3 }]);
 
-        // defaults bind both, in both directions
         let mut b = Bindings::with_defaults();
         for e in [slow[0], slow2[0], fast[0], batch[0]] {
             assert!(b.dispatch(&mut h, &e));
         }
+    }
+
+    #[test]
+    fn dial_actions_get_direction_and_hid_dial_counts_taps() {
+        let path = "/tmp/extendosd-test-media";
+        let mut h = Handler::new(file(path), file("/dev/null"));
+        let mut b = Bindings::with_defaults();
+
+        b.dispatch(&mut h, &Event::DialSpin { clockwise: true, steps: 2 }); // 2 taps: up
+        b.dispatch(&mut h, &Event::DialSpin { clockwise: false, steps: 99 }); // capped at 5 taps: down
+        b.dispatch(&mut h, &Event::DialFastSpin { clockwise: true, steps: 1 }); // 8 taps: up
+
+        let bytes = std::fs::read(path).unwrap();
+        let pairs: Vec<(u8, u8)> = bytes.chunks(2).map(|c| (c[0], c[1])).collect();
+        let up = pairs.iter().filter(|p| p.0 == 1).count(); // VOLUME_UP = 1<<0
+        let down = pairs.iter().filter(|p| p.0 == 2).count(); // VOLUME_DOWN = 1<<1
+
+        assert_eq!((up, down), (2 + 8, 5));
+    }
+
+    #[test]
+    fn button_and_dial_tables_are_separate() {
+        let seen: Rc<RefCell<Vec<String>>> = Rc::default();
+        let mut b = Bindings::empty();
+        let s = seen.clone();
+
+        b.bind_dial(DialTrigger::Spin, dial_fn(move |_, i| s.borrow_mut().push(format!("dial cw={}", i.clockwise))));
+
+        let mut h = handler();
+
+        assert!(!b.dispatch(&mut h, &Event::Click(Button::Preset1)));
+        assert!(b.dispatch(&mut h, &Event::DialSpin { clockwise: false, steps: 1 }));
+        assert!(!b.dispatch(&mut h, &Event::DialFastSpin { clockwise: false, steps: 1 }));
+        assert_eq!(*seen.borrow(), vec!["dial cw=false".to_string()]);
     }
 }

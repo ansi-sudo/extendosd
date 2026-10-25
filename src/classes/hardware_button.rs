@@ -20,7 +20,6 @@ pub enum HidAction {
     Key { modifier: u8, usage: u8 },
 }
 
-/// physical buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Button {
     Preset1,
@@ -28,8 +27,6 @@ pub enum Button {
     Preset3,
     Preset4,
     DialPress,
-    DialSpin,
-    DialFastSpin,
     TopRight,
     UnderDial,
 }
