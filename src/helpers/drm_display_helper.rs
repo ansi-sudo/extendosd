@@ -1,7 +1,7 @@
 use drm::buffer::{Buffer, DrmFourcc};
 use drm::control::Device as ControlDevice;
 use std::fs::OpenOptions;
-use crate::classes::Card;
+use crate::helpers::drm_card::Card;
 
 /// initializes the DRM display device, creates a dumb buffer, draws a test pattern,
 /// adds framebuffer

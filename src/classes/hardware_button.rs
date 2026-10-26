@@ -1,10 +1,10 @@
-const KEY_1: u16 = 2;
-const KEY_2: u16 = 3;
-const KEY_3: u16 = 4;
-const KEY_4: u16 = 5;
-const KEY_ENTER: u16 = 28; // dial press
-const KEY_ESC: u16 = 1; // under dial
-const KEY_M: u16 = 50; // rightmost top button
+pub const KEY_1: u16 = 2;
+pub const KEY_2: u16 = 3;
+pub const KEY_3: u16 = 4;
+pub const KEY_4: u16 = 5;
+pub const KEY_ENTER: u16 = 28; // dial press
+pub const KEY_ESC: u16 = 1; // under dial
+pub const KEY_M: u16 = 50; // rightmost top button
 
 pub const VOLUME_UP: u8 = 1 << 0;
 pub const VOLUME_DOWN: u8 = 1 << 1;

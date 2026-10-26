@@ -1,3 +1,4 @@
+pub mod drm_card;
 pub mod drm_display_helper;
 pub mod evdev_helper;
 

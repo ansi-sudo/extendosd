@@ -1,12 +1,11 @@
-use std::fs::File;
 use std::io::{self, Write};
 use std::time::{Duration, Instant};
 use crate::classes::hardware_button::{Button, HidAction};
 use crate::classes::input_event::Event;
 
-const EV_KEY: u16 = 1;
-const EV_REL: u16 = 2;
-const REL_HWHEEL: u16 = 6;
+pub const EV_KEY: u16 = 1;
+pub const EV_REL: u16 = 2;
+pub const REL_HWHEEL: u16 = 6;
 
 const LONG_PRESS: Duration = Duration::from_millis(500);
 const REPEAT_EVERY: Duration = Duration::from_millis(100);
@@ -25,15 +24,15 @@ pub struct Pressed {
 }
 
 pub struct Handler {
-    media: File,    // /dev/hidg0
-    keyboard: File, // /dev/hidg1
+    media: Box<dyn Write>,    // /dev/hidg0
+    keyboard: Box<dyn Write>, // /dev/hidg1
     pressed: Vec<Pressed>,
     last_spin: Option<Instant>,
 }
 
 impl Handler {
-    pub fn new(media: File, keyboard: File) -> Handler {
-        Handler { media, keyboard, pressed: Vec::new(), last_spin: None }
+    pub fn new(media: impl Write + 'static, keyboard: impl Write + 'static) -> Handler {
+        Handler { media: Box::new(media), keyboard: Box::new(keyboard), pressed: Vec::new(), last_spin: None }
     }
 
     /// Press and release a HID key/media bit on the host once.
