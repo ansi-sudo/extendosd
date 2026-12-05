@@ -1,11 +1,58 @@
 use drm::buffer::{Buffer, DrmFourcc};
-use drm::control::Device as ControlDevice;
+use drm::control::dumbbuffer::DumbBuffer;
+use drm::control::{framebuffer, Device as ControlDevice};
 use std::fs::OpenOptions;
 use crate::helpers::drm_card::Card;
 
-/// initializes the DRM display device, creates a dumb buffer, draws a test pattern,
+pub struct Display {
+    card: Card,
+    db: DumbBuffer,
+    fb: framebuffer::Handle,
+    panel_w: usize,
+    panel_h: usize,
+    rotate: bool,
+}
+
+impl Display {
+    pub fn width(&self) -> usize {
+        if self.rotate { self.panel_h } else { self.panel_w }
+    }
+
+    pub fn height(&self) -> usize {
+        if self.rotate { self.panel_w } else { self.panel_h }
+    }
+
+    pub fn rotated(&self) -> bool {
+        self.rotate
+    }
+
+    pub fn present(&mut self, frame: &[u32]) -> std::io::Result<()> {
+        let (pw, ph, w) = (self.panel_w, self.panel_h, self.width());
+        let pitch = self.db.pitch() as usize;
+        let mut map = self.card.map_dumb_buffer(&mut self.db)?;
+        let buf: &mut [u8] = map.as_mut();
+
+        for y in 0..ph {
+            let row = &mut buf[y * pitch..y * pitch + pw * 4];
+
+            for (x, px) in row.chunks_exact_mut(4).enumerate() {
+                let color = if self.rotate { frame[(pw - 1 - x) * w + y] } else { frame[y * pw + x] };
+
+                px.copy_from_slice(&color.to_le_bytes());
+            }
+        }
+
+        drop(map);
+
+        let _ = self.card.dirty_framebuffer(self.fb, &[]);
+
+        Ok(())
+    }
+}
+
+/// initializes the DRM display device, creates a dumb buffer,
 /// adds framebuffer
-pub fn init_display(path: &str) -> Result<Card, Box<dyn std::error::Error>> {
+pub fn init_display(path: &str) -> Result<Display, Box<dyn std::error::Error>> {
     let card = Card::new(OpenOptions::new().read(true).write(true).open(path)?);
 
     let res = card.resource_handles()?;
@@ -28,39 +75,11 @@ pub fn init_display(path: &str) -> Result<Card, Box<dyn std::error::Error>> {
         .or_else(|| res.crtcs().first().copied())
         .ok_or("no crtc")?;
 
-    let mut db = card.create_dumb_buffer((w as u32, h as u32), DrmFourcc::Xrgb8888, 32)?;
-    let pitch = db.pitch() as usize;
-    {
-        let mut map = card.map_dumb_buffer(&mut db)?;
-        let buf: &mut [u8] = map.as_mut();
-        for y in 0..h as usize {
-            for x in 0..w as usize {
-                let o = y * pitch + x * 4;
-                let (r, g, b) = corner(y, w as usize - 1 - x, h as usize, w as usize);
-                buf[o] = b;
-                buf[o + 1] = g;
-                buf[o + 2] = r;
-                buf[o + 3] = 0;
-            }
-        }
-    }
-
+    let db = card.create_dumb_buffer((w as u32, h as u32), DrmFourcc::Xrgb8888, 32)?;
     let fb = card.add_framebuffer(&db, 24, 32)?;
 
     card.set_crtc(crtc, Some(fb), (0, 0), &[conn.handle()], Some(mode))?;
     println!("extendosd: modeset ok");
 
-    Ok(card)
-}
-
-fn corner(x: usize, y: usize, w: usize, h: usize) -> (u8, u8, u8) {
-    let s = 100;
-
-    match (y < s, y >= h - s, x < s, x >= w - s) {
-        (true, _, true, _) => (255, 255, 255),
-        (true, _, _, true) => (255, 0, 0),
-        (_, true, true, _) => (0, 255, 0),
-        (_, true, _, true) => (0, 0, 255),
-        _ => (20, 30, 90),
-    }
+    Ok(Display { card, db, fb, panel_w: w as usize, panel_h: h as usize, rotate: h > w })
 }

@@ -3,6 +3,7 @@ pub mod binding;
 pub mod hardware_button;
 pub mod input_event;
 pub mod input_handler_state;
+pub mod touch;
 pub mod trigger;
 
 #[allow(unused_imports)]
